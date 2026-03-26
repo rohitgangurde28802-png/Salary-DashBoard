@@ -1,0 +1,184 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ─── User & Auth ────────────────────────────────────────────
+model User {
+  id            String   @id @default(uuid())
+  email         String   @unique
+  passwordHash  String   @map("password_hash")
+  name          String
+  role          String   @default("EMPLOYEE")  // ADMIN | HR | EMPLOYEE
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  refreshTokens  RefreshToken[]
+  salaryAnalyses SalaryAnalysis[]
+  resumeData     ResumeData[]
+  auditLogs      AuditLog[]
+
+  @@map("users")
+}
+
+model RefreshToken {
+  id        String   @id @default(uuid())
+  token     String   @unique
+  userId    String   @map("user_id")
+  expiresAt DateTime @map("expires_at")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("refresh_tokens")
+}
+
+// ─── Tax Rules ──────────────────────────────────────────────
+model TaxSlab {
+  id                 String   @id @default(uuid())
+  fyYear             String   @map("fy_year")
+  regime             String                              // OLD | NEW
+  minIncome          Float    @map("min_income")
+  maxIncome          Float?   @map("max_income")
+  rate               Float
+  cessRate           Float    @default(4) @map("cess_rate")
+  surchargeThreshold Float?   @map("surcharge_threshold")
+  standardDeduction  Float    @default(75000) @map("standard_deduction")
+  rebateLimit        Float?   @map("rebate_limit")
+  createdAt          DateTime @default(now()) @map("created_at")
+
+  @@unique([fyYear, regime, minIncome])
+  @@map("tax_slabs")
+}
+
+model ProfessionalTax {
+  id         String @id @default(uuid())
+  stateCode  String @map("state_code")
+  stateName  String @map("state_name")
+  minSalary  Float  @map("min_salary")
+  maxSalary  Float? @map("max_salary")
+  monthlyTax Float  @map("monthly_tax")
+
+  @@map("professional_tax")
+}
+
+// ─── Location (Pincode) ────────────────────────────────────
+model Pincode {
+  id       String @id @default(uuid())
+  pincode  String
+  locality String
+  district String
+  state    String
+  region   String
+
+  salaryBenchmarks SalaryBenchmark[]
+  salaryAnalyses   SalaryAnalysis[]
+
+  @@index([pincode])
+  @@index([state])
+  @@map("pincodes")
+}
+
+// ─── Salary Benchmarks ─────────────────────────────────────
+model SalaryBenchmark {
+  id              String   @id @default(uuid())
+  roleTitle       String   @map("role_title")
+  experienceMin   Int      @map("experience_min")
+  experienceMax   Int      @map("experience_max")
+  locationId      String   @map("location_id")
+  percentile25    Float    @map("percentile_25")
+  percentile50    Float    @map("percentile_50")
+  percentile75    Float    @map("percentile_75")
+  source          String
+  confidenceScore Float    @map("confidence_score")
+  effectiveDate   DateTime @map("effective_date")
+  version         Int      @default(1)
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  location Pincode @relation(fields: [locationId], references: [id])
+
+  @@index([roleTitle, locationId])
+  @@map("salary_benchmarks")
+}
+
+// ─── Salary Analysis (User Calculations) ───────────────────
+model SalaryAnalysis {
+  id                String   @id @default(uuid())
+  userId            String   @map("user_id")
+  grossSalary       Float    @map("gross_salary")
+  basic             Float
+  hra               Float
+  da                Float
+  specialAllowances Float    @map("special_allowances")
+  pfEmployee        Float    @map("pf_employee")
+  pfEmployer        Float    @map("pf_employer")
+  professionalTax   Float    @map("professional_tax")
+  incomeTax         Float    @map("income_tax")
+  cess              Float
+  surcharge         Float    @default(0)
+  netSalary         Float    @map("net_salary")
+  regime            String                              // OLD | NEW
+  fyYear            String   @map("fy_year")
+  locationId        String?  @map("location_id")
+  createdAt         DateTime @default(now()) @map("created_at")
+
+  user     User     @relation(fields: [userId], references: [id])
+  location Pincode? @relation(fields: [locationId], references: [id])
+
+  @@map("salary_analyses")
+}
+
+// ─── Resume Data ───────────────────────────────────────────
+model ResumeData {
+  id              String    @id @default(uuid())
+  userId          String    @map("user_id")
+  fileName        String    @map("file_name")
+  rawText         String?   @map("raw_text")
+  extractedRoles  String?   @map("extracted_roles")     // JSON string
+  extractedSkills String?   @map("extracted_skills")     // JSON string
+  experienceYears Float?    @map("experience_years")
+  status          String    @default("PROCESSING")       // PROCESSING | COMPLETED | FAILED
+  parsedAt        DateTime? @map("parsed_at")
+  createdAt       DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@map("resume_data")
+}
+
+// ─── Audit Trail ───────────────────────────────────────────
+model AuditLog {
+  id         String   @id @default(uuid())
+  userId     String?  @map("user_id")
+  action     String
+  entityType String?  @map("entity_type")
+  entityId   String?  @map("entity_id")
+  oldValue   String?  @map("old_value")    // JSON string
+  newValue   String?  @map("new_value")    // JSON string
+  ipAddress  String?  @map("ip_address")
+  timestamp  DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+  @@index([action])
+  @@index([timestamp])
+  @@map("audit_logs")
+}
+
+// ─── Data Refresh Tracking ─────────────────────────────────
+model DataRefreshLog {
+  id              String    @id @default(uuid())
+  source          String
+  recordsUpdated  Int       @map("records_updated")
+  status          String                              // RUNNING | COMPLETED | FAILED
+  details         String?
+  startedAt       DateTime  @map("started_at")
+  completedAt     DateTime? @map("completed_at")
+
+  @@map("data_refresh_logs")
+}
